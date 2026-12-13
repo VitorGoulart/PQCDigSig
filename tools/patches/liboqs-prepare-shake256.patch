@@ -1,0 +1,69 @@
+diff --git a/src/common/common.c b/src/common/common.c
+index 0d9532920..931e1cf35 100644
+--- a/src/common/common.c
++++ b/src/common/common.c
+@@ -7,6 +7,8 @@
+ 
+ #include <oqs/common.h>
+ 
++#include "sha3/sha3.h"
++
+ #include <errno.h>
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -15,7 +17,7 @@
+ #include <string.h>
+ #include <stddef.h>
+ 
+-#if defined(OQS_DIST_BUILD) && defined(OQS_USE_PTHREADS)
++#if defined(OQS_USE_PTHREADS)
+ #include <pthread.h>
+ #endif
+ 
+@@ -240,6 +242,27 @@ OQS_API void OQS_init(void) {
+ #endif
+ }
+ 
++static void prepare_shake256(void) {
++	OQS_SHA3_shake256_inc_ctx state;
++	/* Select the backend and initialize an empty context. No input is
++	 * absorbed, finalized or squeezed; no Keccak permutation is run. */
++	OQS_SHA3_shake256_inc_init(&state);
++	OQS_SHA3_shake256_inc_ctx_release(&state);
++}
++
++OQS_API void OQS_TCC_init_shake256(void) {
++#if defined(OQS_USE_PTHREADS)
++	static pthread_once_t shake256_once = PTHREAD_ONCE_INIT;
++	pthread_once(&shake256_once, prepare_shake256);
++#else
++	static int shake256_ready = 0;
++	if (!shake256_ready) {
++		prepare_shake256();
++		shake256_ready = 1;
++	}
++#endif
++}
++
+ OQS_API void OQS_thread_stop(void) {
+ #if defined(OQS_USE_OPENSSL)
+ 	oqs_thread_stop();
+diff --git a/src/common/common.h b/src/common/common.h
+index c2f882996..74e064bf1 100644
+--- a/src/common/common.h
++++ b/src/common/common.h
+@@ -217,6 +217,14 @@ OQS_API int OQS_CPU_has_extension(OQS_CPU_EXT ext);
+  */
+ OQS_API void OQS_init(void);
+ 
++/**
++ * Project extension: prepare the SHAKE-256 backend once, before measurements.
++ * Call after OQS_init and before starting cryptographic workers. Initializes
++ * and releases an empty context without absorbing input or producing output.
++ * The SHA3 implementation remains internal to liboqs.
++ */
++OQS_API void OQS_TCC_init_shake256(void);
++
+ /**
+  * This function stops OpenSSL threads, which allows resources
+  * to be cleaned up in the correct order.

@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TCC_BUILD_SERVER "Build the Linux server" ON)
-option(TCC_BUILD_TESTS "Build native tests" ON)
+option(TCC_BUILD_TESTS "Build native tests from a local tests directory" OFF)
 
 add_subdirectory(native)
 

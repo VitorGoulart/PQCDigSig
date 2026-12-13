@@ -17,14 +17,13 @@ public:
     [[nodiscard]] Algorithm id() const noexcept override;
     [[nodiscard]] std::size_t public_key_size() const noexcept override;
     [[nodiscard]] std::size_t maximum_signature_size() const noexcept override;
-    [[nodiscard]] KeyPair generate_key_pair() const override;
-    [[nodiscard]] Bytes sign(
-        const Bytes& payload,
-        const Bytes& private_key) const override;
-    [[nodiscard]] bool verify(
-        const Bytes& payload,
-        const Bytes& signature,
-        const Bytes& public_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<KeyPair>>
+    prepare_key_generation() const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<Bytes>>
+    prepare_signature(const Bytes& payload, const Bytes& private_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<bool>>
+    prepare_verification(const Bytes& payload, const Bytes& signature,
+                         const Bytes& public_key) const override;
 
 private:
     Algorithm algorithm_;
@@ -39,14 +38,13 @@ public:
     [[nodiscard]] Algorithm id() const noexcept override;
     [[nodiscard]] std::size_t public_key_size() const noexcept override;
     [[nodiscard]] std::size_t maximum_signature_size() const noexcept override;
-    [[nodiscard]] KeyPair generate_key_pair() const override;
-    [[nodiscard]] Bytes sign(
-        const Bytes& payload,
-        const Bytes& private_key) const override;
-    [[nodiscard]] bool verify(
-        const Bytes& payload,
-        const Bytes& signature,
-        const Bytes& public_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<KeyPair>>
+    prepare_key_generation() const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<Bytes>>
+    prepare_signature(const Bytes& payload, const Bytes& private_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<bool>>
+    prepare_verification(const Bytes& payload, const Bytes& signature,
+                         const Bytes& public_key) const override;
 };
 
 class Ed25519 final : public SignatureAlgorithm {
@@ -54,14 +52,13 @@ public:
     [[nodiscard]] Algorithm id() const noexcept override;
     [[nodiscard]] std::size_t public_key_size() const noexcept override;
     [[nodiscard]] std::size_t maximum_signature_size() const noexcept override;
-    [[nodiscard]] KeyPair generate_key_pair() const override;
-    [[nodiscard]] Bytes sign(
-        const Bytes& payload,
-        const Bytes& private_key) const override;
-    [[nodiscard]] bool verify(
-        const Bytes& payload,
-        const Bytes& signature,
-        const Bytes& public_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<KeyPair>>
+    prepare_key_generation() const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<Bytes>>
+    prepare_signature(const Bytes& payload, const Bytes& private_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<bool>>
+    prepare_verification(const Bytes& payload, const Bytes& signature,
+                         const Bytes& public_key) const override;
 };
 
 class Falcon final : public SignatureAlgorithm {
@@ -77,14 +74,13 @@ public:
     [[nodiscard]] Algorithm id() const noexcept override;
     [[nodiscard]] std::size_t public_key_size() const noexcept override;
     [[nodiscard]] std::size_t maximum_signature_size() const noexcept override;
-    [[nodiscard]] KeyPair generate_key_pair() const override;
-    [[nodiscard]] Bytes sign(
-        const Bytes& payload,
-        const Bytes& private_key) const override;
-    [[nodiscard]] bool verify(
-        const Bytes& payload,
-        const Bytes& signature,
-        const Bytes& public_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<KeyPair>>
+    prepare_key_generation() const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<Bytes>>
+    prepare_signature(const Bytes& payload, const Bytes& private_key) const override;
+    [[nodiscard]] std::unique_ptr<PreparedOperation<bool>>
+    prepare_verification(const Bytes& payload, const Bytes& signature,
+                         const Bytes& public_key) const override;
 
 private:
     struct Deleter {

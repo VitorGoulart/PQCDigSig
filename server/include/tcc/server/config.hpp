@@ -14,6 +14,7 @@ struct ServerConfig {
     std::string client{"unspecified"};
     std::string output_path{"server_measurements.csv"};
     bool show_help{false};
+    std::uint32_t warmup{1};
 };
 
 class ConfigError : public std::runtime_error {

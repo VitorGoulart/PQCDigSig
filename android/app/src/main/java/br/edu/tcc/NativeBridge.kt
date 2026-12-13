@@ -13,6 +13,6 @@ object NativeBridge {
     external fun destroy(handle: Long)
     external fun run(
         handle: Long, host: String, repetitions: Int, client: String,
-        output: String, listener: ProgressListener,
+        output: String, warmup: Int, listener: ProgressListener,
     ): String
 }

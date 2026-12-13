@@ -3,11 +3,76 @@
 #include "tcc/crypto/error.hpp"
 
 #include <string>
+#include <utility>
 
 #include <oqs/oqs.h>
 
 namespace tcc {
 namespace {
+
+class FalconKeyGeneration final : public PreparedOperation<KeyPair> {
+public:
+    explicit FalconKeyGeneration(const OQS_SIG* algorithm)
+        : algorithm_(algorithm), keys_{Bytes(algorithm->length_public_key),
+                                      Bytes(algorithm->length_secret_key)} {}
+    void execute() override {
+        status_ = OQS_SIG_keypair(algorithm_, keys_.public_key.data(), keys_.private_key.data());
+    }
+    KeyPair result() override {
+        if (status_ != OQS_SUCCESS)
+            throw CryptoError(CryptoErrorCode::key_generation_failed, "Falcon key generation failed");
+        return std::move(keys_);
+    }
+private:
+    const OQS_SIG* algorithm_;
+    KeyPair keys_;
+    OQS_STATUS status_ = OQS_ERROR;
+};
+
+class FalconSigning final : public PreparedOperation<Bytes> {
+public:
+    FalconSigning(const OQS_SIG* algorithm, const Bytes& payload, const Bytes& key)
+        : algorithm_(algorithm), payload_(payload), key_(key),
+          signature_(algorithm->length_signature), size_(signature_.size()) {}
+    void execute() override {
+        status_ = OQS_SIG_sign(algorithm_, signature_.data(), &size_,
+                               payload_.data(), payload_.size(), key_.data());
+    }
+    Bytes result() override {
+        if (status_ != OQS_SUCCESS || size_ > signature_.size())
+            throw CryptoError(CryptoErrorCode::signing_failed, "Falcon signing failed");
+        signature_.resize(size_);
+        return std::move(signature_);
+    }
+private:
+    const OQS_SIG* algorithm_;
+    const Bytes& payload_;
+    const Bytes& key_;
+    Bytes signature_;
+    std::size_t size_;
+    OQS_STATUS status_ = OQS_ERROR;
+};
+
+class FalconVerification final : public PreparedOperation<bool> {
+public:
+    FalconVerification(const OQS_SIG* algorithm, const Bytes& payload,
+                       const Bytes& signature, const Bytes& key, bool valid_size)
+        : algorithm_(algorithm), payload_(payload), signature_(signature), key_(key),
+          valid_size_(valid_size) {}
+    void execute() override {
+        if (valid_size_)
+            status_ = OQS_SIG_verify(algorithm_, payload_.data(), payload_.size(),
+                                     signature_.data(), signature_.size(), key_.data());
+    }
+    bool result() override { return status_ == OQS_SUCCESS; }
+private:
+    const OQS_SIG* algorithm_;
+    const Bytes& payload_;
+    const Bytes& signature_;
+    const Bytes& key_;
+    bool valid_size_;
+    OQS_STATUS status_ = OQS_ERROR;
+};
 
 const char* falcon_oqs_name(const Algorithm algorithm) {
     switch (algorithm) {
@@ -52,63 +117,24 @@ std::size_t Falcon::maximum_signature_size() const noexcept {
     return implementation_->length_signature;
 }
 
-KeyPair Falcon::generate_key_pair() const {
-    KeyPair result{
-        Bytes(implementation_->length_public_key),
-        Bytes(implementation_->length_secret_key),
-    };
-    if (OQS_SIG_keypair(
-            implementation_.get(), result.public_key.data(),
-            result.private_key.data()) != OQS_SUCCESS) {
-        throw CryptoError(
-            CryptoErrorCode::key_generation_failed,
-            std::string("failed to generate ") + implementation_->method_name +
-                " key pair");
-    }
-    return result;
+std::unique_ptr<PreparedOperation<KeyPair>> Falcon::prepare_key_generation() const {
+    return std::make_unique<FalconKeyGeneration>(implementation_.get());
 }
 
-Bytes Falcon::sign(const Bytes& payload, const Bytes& private_key) const {
-    if (private_key.size() != implementation_->length_secret_key) {
-        throw CryptoError(
-            CryptoErrorCode::invalid_key,
-            std::string("invalid ") + implementation_->method_name +
-                " private key length");
-    }
-
-    Bytes signature(implementation_->length_signature);
-    std::size_t actual_size = signature.size();
-    if (OQS_SIG_sign(
-            implementation_.get(), signature.data(), &actual_size,
-            payload.data(), payload.size(), private_key.data()) != OQS_SUCCESS) {
-        throw CryptoError(
-            CryptoErrorCode::signing_failed,
-            std::string("failed to create ") + implementation_->method_name +
-                " signature");
-    }
-    signature.resize(actual_size);
-    return signature;
+std::unique_ptr<PreparedOperation<Bytes>> Falcon::prepare_signature(
+    const Bytes& payload, const Bytes& private_key) const {
+    if (private_key.size() != implementation_->length_secret_key)
+        throw CryptoError(CryptoErrorCode::invalid_key, "invalid Falcon private key length");
+    return std::make_unique<FalconSigning>(implementation_.get(), payload, private_key);
 }
 
-bool Falcon::verify(
-    const Bytes& payload,
-    const Bytes& signature,
-    const Bytes& public_key) const {
-    if (public_key.size() != implementation_->length_public_key) {
-        throw CryptoError(
-            CryptoErrorCode::invalid_key,
-            std::string("invalid ") + implementation_->method_name +
-                " public key length");
-    }
-    if (signature.empty() ||
-        signature.size() > implementation_->length_signature) {
-        return false;
-    }
-
-    return OQS_SIG_verify(
-               implementation_.get(), payload.data(), payload.size(),
-               signature.data(), signature.size(), public_key.data()) ==
-           OQS_SUCCESS;
+std::unique_ptr<PreparedOperation<bool>> Falcon::prepare_verification(
+    const Bytes& payload, const Bytes& signature, const Bytes& public_key) const {
+    if (public_key.size() != implementation_->length_public_key)
+        throw CryptoError(CryptoErrorCode::invalid_key, "invalid Falcon public key length");
+    return std::make_unique<FalconVerification>(
+        implementation_.get(), payload, signature, public_key,
+        !signature.empty() && signature.size() <= implementation_->length_signature);
 }
 
 }  // namespace tcc

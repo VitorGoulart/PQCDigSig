@@ -3,6 +3,7 @@
 #include "tcc/crypto/runtime.hpp"
 #include "tcc/csv.hpp"
 #include "tcc/payload.hpp"
+#include "tcc/experiment.hpp"
 #include "tcc/transport.hpp"
 
 #include <array>
@@ -110,55 +111,66 @@ Summary run(const Config& config, Control& control,
     if (config.repetitions == 0 || config.client.empty() || config.output_path.empty())
         throw std::invalid_argument("Configuração do cliente inválida.");
 
+    const auto blocks = experiment_blocks(config.repetitions);
     initialize_crypto_runtime();
     MeasurementCsvWriter writer(config.output_path);
     Summary summary;
-    const std::uint64_t total = 21ULL * config.repetitions;
-    for (const auto size : {payload_10_kib, payload_100_kib, payload_1_mib}) {
+    const auto total = experiment_total(blocks);
+    for (const auto& block : blocks) {
+        const auto size = block.payload;
+        const auto id = block.algorithm;
         const auto payload = make_payload(size);
-        for (const auto id : algorithm_test_order) {
-            const auto algorithm = create_signature_algorithm(id);
-            for (std::uint64_t repetition = 1; repetition <= config.repetitions; ++repetition) {
-                if (control.cancelled()) { summary.cancelled = true; return summary; }
-                const auto completed = summary.succeeded + summary.failed;
-                const std::string detail = std::string(algorithm->name()) + " / " +
-                    std::to_string(size) + " bytes / repetição " + std::to_string(repetition);
-                if (progress) progress({completed, total, detail});
-                std::array<Measurement, 3> rows{};
-                const std::array<Operation, 3> operations{Operation::keygen, Operation::sign, Operation::verify};
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                    rows[i] = {static_cast<std::uint32_t>(repetition), config.client, Side::client,
-                               id, size, operations[i], 0, false};
-                bool success = false;
-                try {
-                    Connection connection(control);
-                    connection.connect(address);
-                    auto keys = measure_key_generation(*algorithm);
-                    rows[0].duration_ns = keys.duration_ns;
-                    rows[0].success = true;
-                    check_cancelled(control);
-                    auto signature = measure_signature(*algorithm, payload, keys.value.private_key);
-                    rows[1].duration_ns = signature.duration_ns;
-                    rows[1].success = true;
-                    check_cancelled(control);
-                    send_signed_payload(connection.get(), {payload, keys.value.public_key, signature.value}, *algorithm);
-                    auto response = receive_signed_payload(connection.get(), size, *algorithm);
-                    check_cancelled(control);
-                    auto verified = measure_verification(*algorithm, response.payload, response.signature, response.public_key);
-                    rows[2].duration_ns = verified.duration_ns;
-                    rows[2].success = verified.value;
-                    if (!verified.value) throw std::runtime_error("Assinatura da resposta inválida.");
-                    success = true;
-                } catch (const std::exception& error) {
-                    summary.error = error.what();
-                    summary.cancelled = control.cancelled();
-                }
+        const auto algorithm = create_signature_algorithm(id);
+        const auto count = static_cast<std::uint64_t>(block.last) - block.first + 1;
+        for (std::uint64_t attempt = 0; attempt < config.warmup + count; ++attempt) {
+            const bool warming = attempt < config.warmup;
+            const auto repetition = warming ? 0 : block.first + attempt - config.warmup;
+            if (control.cancelled()) { summary.cancelled = true; return summary; }
+            std::array<Measurement, 3> rows{};
+            const std::array<Operation, 3> operations{Operation::keygen, Operation::sign, Operation::verify};
+            for (std::size_t i = 0; i < rows.size(); ++i)
+                rows[i] = {static_cast<std::uint32_t>(repetition), config.client, Side::client,
+                           id, size, operations[i], 0, false};
+            bool success = false;
+            try {
+                Connection connection(control);
+                connection.connect(address);
+                auto keys = measure_key_generation(*algorithm);
+                rows[0].duration_ns = keys.duration_ns;
+                rows[0].success = true;
+                check_cancelled(control);
+                auto signature = measure_signature(*algorithm, payload, keys.value.private_key);
+                rows[1].duration_ns = signature.duration_ns;
+                rows[1].success = true;
+                check_cancelled(control);
+                send_signed_payload(connection.get(), {payload, keys.value.public_key, signature.value}, *algorithm);
+                auto response = receive_signed_payload(connection.get(), size, *algorithm);
+                check_cancelled(control);
+                auto verified = measure_verification(*algorithm, response.payload, response.signature, response.public_key);
+                rows[2].duration_ns = verified.duration_ns;
+                rows[2].success = verified.value;
+                if (!verified.value) throw std::runtime_error("Assinatura da resposta inválida.");
+                success = true;
+            } catch (const std::exception& error) {
+                summary.error = error.what();
+                summary.cancelled = control.cancelled();
+            }
+            if (!warming) {
                 for (const auto& row : rows) writer.write(row);
                 writer.flush();
                 if (success) ++summary.succeeded; else ++summary.failed;
-                if (progress) progress({summary.succeeded + summary.failed, total, detail});
-                if (!success) return summary;
+            } else if (!success) {
+                ++summary.failed;
+                summary.error = "Falha no aquecimento: " + summary.error;
             }
+            if (!success) return summary;
+        }
+        // Build text and cross JNI only once the entire algorithm/payload block ends.
+        if (progress) {
+            const std::string detail = std::string(algorithm->name()) + " / " +
+                std::to_string(size) + " bytes / bloco concluído (" +
+                std::to_string(count) + " repetições)";
+            progress({summary.succeeded + summary.failed, total, detail});
         }
     }
     summary.cancelled = control.cancelled();

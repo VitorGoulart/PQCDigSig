@@ -4,6 +4,7 @@
 #include "tcc/csv.hpp"
 #include "tcc/measurement.hpp"
 #include "tcc/payload.hpp"
+#include "tcc/experiment.hpp"
 #include "tcc/transport.hpp"
 
 #include <array>
@@ -24,12 +25,6 @@
 
 namespace tcc::server {
 namespace {
-
-constexpr std::array<std::size_t, 3> payload_test_order{
-    payload_10_kib,
-    payload_100_kib,
-    payload_1_mib,
-};
 
 class Socket final {
 public:
@@ -133,7 +128,8 @@ bool process_repetition(
     const std::size_t payload_size,
     const SignatureAlgorithm& algorithm,
     const Bytes& response_payload,
-    MeasurementCsvWriter& writer) {
+    MeasurementCsvWriter& writer,
+    const bool warming = false) {
     Measurement keygen = make_measurement(
         config, repetition, algorithm.id(), payload_size, Operation::keygen);
     Measurement signing = make_measurement(
@@ -177,10 +173,12 @@ bool process_repetition(
                   << error.what() << '\n';
     }
 
-    writer.write(keygen);
-    writer.write(signing);
-    writer.write(verification);
-    writer.flush();
+    if (!warming) {
+        writer.write(keygen);
+        writer.write(signing);
+        writer.write(verification);
+        writer.flush();
+    }
     return completed;
 }
 
@@ -197,43 +195,43 @@ RunSummary run(const ServerConfig& config) {
         throw ConfigError("output path must not be empty");
     }
 
+    const auto blocks = experiment_blocks(config.repetitions);
     initialize_crypto_runtime();
     Socket listener = create_listener();
     MeasurementCsvWriter writer(config.output_path);
-    const std::uint64_t total =
-        static_cast<std::uint64_t>(payload_test_order.size()) *
-        algorithm_test_order.size() * config.repetitions;
+    const auto total = experiment_total(blocks);
 
     std::cout << "Listening on 0.0.0.0:" << tcp_port << " for " << total
               << " repetitions; writing " << config.output_path << '\n';
 
     RunSummary summary{};
     std::uint64_t current = 0U;
-    for (const std::size_t payload_size : payload_test_order) {
+    for (const auto& block : blocks) {
+        const auto payload_size = block.payload;
         const Bytes response_payload = make_payload(payload_size);
-        for (const Algorithm id : algorithm_test_order) {
-            const std::unique_ptr<SignatureAlgorithm> algorithm =
-                create_signature_algorithm(id);
-            for (std::uint64_t repetition = 1U;
-                 repetition <= config.repetitions;
-                 ++repetition) {
-                ++current;
-                std::cout << '[' << current << '/' << total << "] waiting: "
-                          << algorithm->name() << ", " << payload_size
-                          << " bytes, repetition " << repetition << '\n';
-                Socket client = accept_client(listener);
-                if (process_repetition(
-                        client.get(),
-                        config,
-                        static_cast<std::uint32_t>(repetition),
-                        payload_size,
-                        *algorithm,
-                        response_payload,
-                        writer)) {
-                    ++summary.succeeded;
-                } else {
-                    ++summary.failed;
-                }
+        const auto algorithm = create_signature_algorithm(block.algorithm);
+        const auto count = static_cast<std::uint64_t>(block.last) - block.first + 1;
+        for (std::uint64_t attempt = 0; attempt < config.warmup + count; ++attempt) {
+            const bool warming = attempt < config.warmup;
+            const auto repetition = warming ? 0 : block.first + attempt - config.warmup;
+            if (!warming) ++current;
+            std::cout << '[' << current << '/' << total << "] waiting: "
+                      << algorithm->name() << ", " << payload_size
+                      << " bytes, " << (warming ? "warmup " : "repetition ") << repetition << '\n';
+            Socket client = accept_client(listener);
+            if (process_repetition(
+                    client.get(),
+                    config,
+                    static_cast<std::uint32_t>(repetition),
+                    payload_size,
+                    *algorithm,
+                    response_payload,
+                    writer, warming)) {
+                if (!warming) ++summary.succeeded;
+            } else {
+                ++summary.failed;
+                // The headerless protocol cannot resynchronize after a failed exchange.
+                return summary;
             }
         }
     }

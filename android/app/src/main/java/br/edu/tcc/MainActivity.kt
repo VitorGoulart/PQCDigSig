@@ -21,6 +21,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private lateinit var host: EditText
     private lateinit var repetitions: EditText
+    private lateinit var warmup: EditText
     private lateinit var start: Button
     private lateinit var cancel: Button
     private lateinit var export: Button
@@ -62,7 +63,14 @@ class MainActivity : Activity() {
             setText(savedInstanceState?.getString("repetitions") ?: ExperimentController.repetitions)
             content.addView(this)
         }
-        label("Configure o servidor com a mesma quantidade. Serão executados 7 algoritmos × 3 tamanhos × N repetições. Mantenha o aplicativo aberto durante a coleta.")
+        label("Repetições de aquecimento por bloco")
+        warmup = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            contentDescription = "Quantidade de repetições de aquecimento"
+            setSingleLine()
+            setText(savedInstanceState?.getString("warmup") ?: ExperimentController.warmup)
+            content.addView(this)
+        }
         fun button(value: String, action: () -> Unit) = Button(this).apply {
             text = value
             setOnClickListener { action() }
@@ -114,6 +122,7 @@ class MainActivity : Activity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("warmup", warmup.text.toString())
         outState.putString("host", host.text.toString())
         outState.putString("repetitions", repetitions.text.toString())
         outState.putString("exportSource", exportSource)
@@ -135,8 +144,13 @@ class MainActivity : Activity() {
             repetitions.error = "Informe um inteiro entre 1 e 2147483647."
             return
         }
+        val warmupCount = warmup.text.toString().toIntOrNull()
+        if (warmupCount == null || warmupCount < 0) {
+            warmup.error = "Informe um inteiro entre 0 e 2147483647."
+            return
+        }
         try {
-            ExperimentController.start(applicationContext, address, count)
+            ExperimentController.start(applicationContext, address, count, warmupCount)
         } catch (error: Exception) {
             Toast.makeText(this, "Não foi possível iniciar: ${error.message}", Toast.LENGTH_LONG).show()
         }
@@ -145,6 +159,7 @@ class MainActivity : Activity() {
     private fun render(state: ExperimentController.State) {
         host.isEnabled = !state.running
         repetitions.isEnabled = !state.running
+        warmup.isEnabled = !state.running
         start.isEnabled = state.ready && !state.running
         cancel.isEnabled = state.running && !state.cancelling
         export.isEnabled = !state.running && state.csv?.isFile == true

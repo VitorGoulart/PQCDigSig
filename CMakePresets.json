@@ -8,7 +8,8 @@
       "binaryDir": "${sourceDir}/build/linux-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_COMPILER": "clang++"
+        "CMAKE_CXX_COMPILER": "clang++",
+        "TCC_BUILD_TESTS": "OFF"
       }
     }
   ],
@@ -16,15 +17,6 @@
     {
       "name": "linux-debug",
       "configurePreset": "linux-debug"
-    }
-  ],
-  "testPresets": [
-    {
-      "name": "linux-debug",
-      "configurePreset": "linux-debug",
-      "output": {
-        "outputOnFailure": true
-      }
     }
   ]
 }

@@ -13,6 +13,7 @@ struct Config {
     std::uint32_t repetitions{30};
     std::string client;
     std::string output_path;
+    std::uint32_t warmup{1};
 };
 
 // One control per run. cancel() may be called from another thread.

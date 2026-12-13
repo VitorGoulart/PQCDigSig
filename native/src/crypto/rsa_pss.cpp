@@ -1,6 +1,7 @@
 #include "crypto/adapters.hpp"
 
 #include "crypto/openssl_helpers.hpp"
+#include "crypto/prepared_openssl.hpp"
 #include "tcc/crypto/error.hpp"
 
 #include <climits>
@@ -204,7 +205,7 @@ std::size_t RsaPss::maximum_signature_size() const noexcept {
     return rsa_signature_bytes;
 }
 
-KeyPair RsaPss::generate_key_pair() const {
+std::unique_ptr<PreparedOperation<KeyPair>> RsaPss::prepare_key_generation() const {
     openssl_detail::clear_error_queue();
     openssl_detail::EvpPkeyContext context{
         EVP_PKEY_CTX_new_from_name(nullptr, rsa_key_name, nullptr)};
@@ -219,27 +220,18 @@ KeyPair RsaPss::generate_key_pair() const {
             "failed to initialize RSA-3072 key generation");
     }
 
-    EVP_PKEY* raw_key = nullptr;
-    if (EVP_PKEY_generate(context.get(), &raw_key) != 1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::key_generation_failed,
-            "failed to generate RSA-3072 key pair");
-    }
-    openssl_detail::EvpPkey key{raw_key};
-    validate_rsa_key(key.get());
-    KeyPair result{
-        encode_rsa_public_key(key.get()),
-        encode_rsa_private_key(key.get()),
-    };
-    if (result.public_key.size() != rsa_public_key_bytes) {
-        throw CryptoError(
-            CryptoErrorCode::key_generation_failed,
-            "RSA-3072 returned an unexpected public key length");
-    }
-    return result;
+    return std::make_unique<openssl_detail::PreparedKeyGeneration>(
+        std::move(context), [](EVP_PKEY* key) {
+            validate_rsa_key(key);
+            KeyPair result{encode_rsa_public_key(key), encode_rsa_private_key(key)};
+            if (result.public_key.size() != rsa_public_key_bytes)
+                throw CryptoError(CryptoErrorCode::key_generation_failed,
+                                  "RSA-3072 returned unexpected public key length");
+            return result;
+        });
 }
 
-Bytes RsaPss::sign(const Bytes& payload, const Bytes& private_key) const {
+std::unique_ptr<PreparedOperation<Bytes>> RsaPss::prepare_signature(const Bytes& payload, const Bytes& private_key) const {
     openssl_detail::EvpPkey key = decode_rsa_private_key(private_key);
     openssl_detail::EvpMessageDigestContext context{EVP_MD_CTX_new()};
     if (!context) {
@@ -249,35 +241,16 @@ Bytes RsaPss::sign(const Bytes& payload, const Bytes& private_key) const {
     }
     initialize_rsa_pss(context.get(), key.get(), true);
 
-    if (EVP_DigestSignUpdate(context.get(), payload.data(), payload.size()) != 1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::signing_failed,
-            "failed to hash RSASSA-PSS payload");
-    }
-
-    std::size_t size = 0;
-    if (EVP_DigestSignFinal(context.get(), nullptr, &size) != 1 || size == 0U) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::signing_failed,
-            "failed to query RSASSA-PSS signature size");
-    }
-
-    Bytes signature(size);
-    if (EVP_DigestSignFinal(context.get(), signature.data(), &size) != 1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::signing_failed,
-            "failed to create RSASSA-PSS signature");
-    }
-    signature.resize(size);
-    return signature;
+    return std::make_unique<openssl_detail::PreparedSigning>(
+        std::move(key), std::move(context), payload, rsa_signature_bytes, true);
 }
 
-bool RsaPss::verify(
+std::unique_ptr<PreparedOperation<bool>> RsaPss::prepare_verification(
     const Bytes& payload,
     const Bytes& signature,
     const Bytes& public_key) const {
     if (signature.size() != rsa_signature_bytes) {
-        return false;
+        return std::make_unique<openssl_detail::RejectedVerification>();
     }
 
     openssl_detail::EvpPkey key = decode_rsa_public_key(public_key);
@@ -289,25 +262,8 @@ bool RsaPss::verify(
     }
     initialize_rsa_pss(context.get(), key.get(), false);
 
-    if (EVP_DigestVerifyUpdate(context.get(), payload.data(), payload.size()) !=
-        1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::verification_failed,
-            "failed to hash RSASSA-PSS payload");
-    }
-
-    const int result = EVP_DigestVerifyFinal(
-        context.get(), signature.data(), signature.size());
-    if (result == 1) {
-        return true;
-    }
-    if (result == 0) {
-        openssl_detail::clear_error_queue();
-        return false;
-    }
-    openssl_detail::throw_openssl_error(
-        CryptoErrorCode::verification_failed,
-        "RSASSA-PSS verification failed internally");
+    return std::make_unique<openssl_detail::PreparedVerification>(
+        std::move(key), std::move(context), payload, signature, true);
 }
 
 }  // namespace tcc

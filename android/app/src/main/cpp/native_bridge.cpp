@@ -58,9 +58,9 @@ Java_br_edu_tcc_NativeBridge_destroy(JNIEnv*, jobject, jlong handle) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_br_edu_tcc_NativeBridge_run(JNIEnv* env, jobject, jlong handle,
                                jstring host, jint repetitions, jstring client,
-                               jstring output, jobject listener) {
+                               jstring output, jint warmup, jobject listener) {
     try {
-        if (!handle || repetitions <= 0 || !listener)
+        if (!handle || repetitions <= 0 || warmup < 0 || !listener)
             throw std::invalid_argument("Invalid run arguments");
         const auto type = env->GetObjectClass(listener);
         if (!type) return nullptr;
@@ -69,7 +69,7 @@ Java_br_edu_tcc_NativeBridge_run(JNIEnv* env, jobject, jlong handle,
         if (!callback) return nullptr;
         const tcc::client::Config config{
             string_value(env, host), static_cast<std::uint32_t>(repetitions),
-            string_value(env, client), string_value(env, output)};
+            string_value(env, client), string_value(env, output), static_cast<std::uint32_t>(warmup)};
         const auto result = tcc::client::run(
             config, *reinterpret_cast<tcc::client::Control*>(handle),
             [&](const tcc::client::Progress& progress) {

@@ -23,3 +23,12 @@ third_party/install/
 
 *.log
 *.swp
+
+.aws/
+/analises/
+/tools/__pycache__/
+/tools/analisar-*.py
+/tools/consolidar-analisar-*.py
+/tools/measure-falcon.cpp
+/android-env.sh
+*.csv

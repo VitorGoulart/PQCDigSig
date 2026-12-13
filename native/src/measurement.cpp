@@ -31,20 +31,22 @@ std::string_view side_name(const Side side) {
 
 TimedResult<KeyPair> measure_key_generation(
     const SignatureAlgorithm& algorithm) {
+    auto operation = algorithm.prepare_key_generation();
     const Timer timer;
-    KeyPair key_pair = algorithm.generate_key_pair();
+    operation->execute();
     const std::int64_t duration_ns = timer.elapsed_nanoseconds();
-    return {std::move(key_pair), duration_ns};
+    return {operation->result(), duration_ns};
 }
 
 TimedResult<Bytes> measure_signature(
     const SignatureAlgorithm& algorithm,
     const Bytes& payload,
     const Bytes& private_key) {
+    auto operation = algorithm.prepare_signature(payload, private_key);
     const Timer timer;
-    Bytes signature = algorithm.sign(payload, private_key);
+    operation->execute();
     const std::int64_t duration_ns = timer.elapsed_nanoseconds();
-    return {std::move(signature), duration_ns};
+    return {operation->result(), duration_ns};
 }
 
 TimedResult<bool> measure_verification(
@@ -52,10 +54,11 @@ TimedResult<bool> measure_verification(
     const Bytes& payload,
     const Bytes& signature,
     const Bytes& public_key) {
+    auto operation = algorithm.prepare_verification(payload, signature, public_key);
     const Timer timer;
-    const bool verified = algorithm.verify(payload, signature, public_key);
+    operation->execute();
     const std::int64_t duration_ns = timer.elapsed_nanoseconds();
-    return {verified, duration_ns};
+    return {operation->result(), duration_ns};
 }
 
 }  // namespace tcc

@@ -25,15 +25,15 @@ std::string require_value(
     return value;
 }
 
-std::uint32_t parse_repetitions(const std::string& value) {
+std::uint32_t parse_repetitions(const std::string& value, bool allow_zero = false) {
     std::uint64_t parsed = 0U;
     const char* const begin = value.data();
     const char* const end = begin + value.size();
     const auto result = std::from_chars(begin, end, parsed);
-    if (result.ec != std::errc{} || result.ptr != end || parsed == 0U ||
+    if (result.ec != std::errc{} || result.ptr != end || (!allow_zero && parsed == 0U) ||
         parsed > std::numeric_limits<std::uint32_t>::max()) {
         throw ConfigError(
-            "--repetitions must be an integer between 1 and 4294967295");
+            "invalid repetition count");
     }
     return static_cast<std::uint32_t>(parsed);
 }
@@ -53,6 +53,8 @@ ServerConfig parse_server_config(const int argc, char* argv[]) {
         } else if (option == "--repetitions") {
             config.repetitions = parse_repetitions(
                 require_value(argc, argv, index, option));
+        } else if (option == "--warmup") {
+            config.warmup = parse_repetitions(require_value(argc, argv, index, option), true);
         } else if (option == "--client") {
             config.client = require_value(argc, argv, index, option);
         } else if (option == "--output") {
@@ -70,6 +72,7 @@ std::string_view server_usage() noexcept {
         "  --repetitions <count>  Repetitions per combination (default: 30)\n"
         "  --client <name>        Client label stored in the CSV\n"
         "  --output <path>        Measurement CSV (default: server_measurements.csv)\n"
+        "  --warmup N            Warmup exchanges per block, >= 0 (default: 1)\n"
         "  -h, --help             Show this help\n";
 }
 

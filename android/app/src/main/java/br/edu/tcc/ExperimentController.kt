@@ -29,6 +29,7 @@ object ExperimentController {
     var observer: ((State) -> Unit)? = null
     var host = ""
     var repetitions = "30"
+    var warmup = "1"
 
     private fun publish(value: State) {
         state = value
@@ -40,6 +41,7 @@ object ExperimentController {
             val preferences = context.getSharedPreferences("experiment", Context.MODE_PRIVATE)
             host = preferences.getString("host", "") ?: ""
             repetitions = preferences.getString("repetitions", "30") ?: "30"
+            warmup = preferences.getString("warmup", "1") ?: "1"
             val name = preferences.getString("csv", null)
             val file = name?.let { File(context.filesDir, "measurements/$it") }
             if (file?.isFile == true) publish(state.copy(
@@ -70,8 +72,9 @@ object ExperimentController {
         }
     }
 
-    fun start(context: Context, address: String, count: Int) {
+    fun start(context: Context, address: String, count: Int, warmup: Int = 1) {
         if (state.running) return
+        require(count > 0 && warmup >= 0) { "Quantidades inválidas." }
         check(state.ready) { "Aguarde a preparação do experimento." }
         val directory = File(context.filesDir, "measurements")
         check(directory.isDirectory || directory.mkdirs()) { "Não foi possível criar a pasta de resultados." }
@@ -79,13 +82,15 @@ object ExperimentController {
         synchronized(handleLock) { handle = NativeBridge.create() }
         host = address
         repetitions = count.toString()
+        this.warmup = warmup.toString()
         context.getSharedPreferences("experiment", Context.MODE_PRIVATE).edit()
             .putString("host", host).putString("repetitions", repetitions)
+            .putString("warmup", this.warmup).remove("keygenOnly")
             .putString("csv", file.name).apply()
         publish(State(ready = true, running = true, total = 21L * count, message = "Iniciando…", csv = file))
         worker.execute {
             val message = try {
-                NativeBridge.run(handle, address, count, BuildConfig.CLIENT_NAME, file.absolutePath,
+                NativeBridge.run(handle, address, count, BuildConfig.CLIENT_NAME, file.absolutePath, warmup,
                     object : NativeBridge.ProgressListener {
                         override fun onProgress(completed: Long, total: Long, detail: String) {
                             main.post {

@@ -1,6 +1,7 @@
 #include "crypto/adapters.hpp"
 
 #include "crypto/openssl_helpers.hpp"
+#include "crypto/prepared_openssl.hpp"
 #include "tcc/crypto/error.hpp"
 
 #include <cstddef>
@@ -137,7 +138,7 @@ std::size_t MlDsa::maximum_signature_size() const noexcept {
     return signature_bytes_;
 }
 
-KeyPair MlDsa::generate_key_pair() const {
+std::unique_ptr<PreparedOperation<KeyPair>> MlDsa::prepare_key_generation() const {
     openssl_detail::clear_error_queue();
     openssl_detail::EvpPkeyContext context{
         EVP_PKEY_CTX_new_from_name(nullptr, openssl_name_.data(), nullptr)};
@@ -148,29 +149,19 @@ KeyPair MlDsa::generate_key_pair() const {
                 " key generation");
     }
 
-    EVP_PKEY* raw_key = nullptr;
-    if (EVP_PKEY_generate(context.get(), &raw_key) != 1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::key_generation_failed,
-            std::string("failed to generate ") + std::string(openssl_name_) +
-                " key pair");
-    }
-    openssl_detail::EvpPkey key{raw_key};
-
-    KeyPair result{
-        export_ml_dsa_key(key.get(), true, openssl_name_),
-        export_ml_dsa_key(key.get(), false, openssl_name_),
-    };
-    if (result.public_key.size() != public_key_bytes_ ||
-        result.private_key.size() != private_key_bytes_) {
-        throw CryptoError(
-            CryptoErrorCode::key_generation_failed,
-            std::string(openssl_name_) + " returned unexpected key lengths");
-    }
-    return result;
+    return std::make_unique<openssl_detail::PreparedKeyGeneration>(
+        std::move(context), [this](EVP_PKEY* key) {
+            KeyPair result{export_ml_dsa_key(key, true, openssl_name_),
+                           export_ml_dsa_key(key, false, openssl_name_)};
+            if (result.public_key.size() != public_key_bytes_ ||
+                result.private_key.size() != private_key_bytes_)
+                throw CryptoError(CryptoErrorCode::key_generation_failed,
+                                  "ML-DSA returned unexpected key lengths");
+            return result;
+        });
 }
 
-Bytes MlDsa::sign(const Bytes& payload, const Bytes& private_key) const {
+std::unique_ptr<PreparedOperation<Bytes>> MlDsa::prepare_signature(const Bytes& payload, const Bytes& private_key) const {
     openssl_detail::EvpPkey key = import_ml_dsa_key(
         private_key, false, openssl_name_, private_key_bytes_);
     openssl_detail::EvpMessageDigestContext context{EVP_MD_CTX_new()};
@@ -184,35 +175,16 @@ Bytes MlDsa::sign(const Bytes& payload, const Bytes& private_key) const {
                 " signing");
     }
 
-    std::size_t size = 0;
-    if (EVP_DigestSign(
-            context.get(), nullptr, &size, payload.data(), payload.size()) != 1 ||
-        size == 0U) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::signing_failed,
-            std::string("failed to query ") + std::string(openssl_name_) +
-                " signature size");
-    }
-
-    Bytes signature(size);
-    if (EVP_DigestSign(
-            context.get(), signature.data(), &size, payload.data(),
-            payload.size()) != 1) {
-        openssl_detail::throw_openssl_error(
-            CryptoErrorCode::signing_failed,
-            std::string("failed to create ") + std::string(openssl_name_) +
-                " signature");
-    }
-    signature.resize(size);
-    return signature;
+    return std::make_unique<openssl_detail::PreparedSigning>(
+        std::move(key), std::move(context), payload, signature_bytes_);
 }
 
-bool MlDsa::verify(
+std::unique_ptr<PreparedOperation<bool>> MlDsa::prepare_verification(
     const Bytes& payload,
     const Bytes& signature,
     const Bytes& public_key) const {
     if (signature.size() != signature_bytes_) {
-        return false;
+        return std::make_unique<openssl_detail::RejectedVerification>();
     }
 
     openssl_detail::EvpPkey key = import_ml_dsa_key(
@@ -228,19 +200,8 @@ bool MlDsa::verify(
                 " verification");
     }
 
-    const int result = EVP_DigestVerify(
-        context.get(), signature.data(), signature.size(), payload.data(),
-        payload.size());
-    if (result == 1) {
-        return true;
-    }
-    if (result == 0) {
-        openssl_detail::clear_error_queue();
-        return false;
-    }
-    openssl_detail::throw_openssl_error(
-        CryptoErrorCode::verification_failed,
-        std::string(openssl_name_) + " verification failed internally");
+    return std::make_unique<openssl_detail::PreparedVerification>(
+        std::move(key), std::move(context), payload, signature);
 }
 
 }  // namespace tcc

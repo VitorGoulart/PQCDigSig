@@ -32,6 +32,9 @@ struct TimedResult {
     std::int64_t duration_ns{};
 };
 
+// Only the prepared operation's execute() is timed. Setup, key conversion,
+// output allocation and result extraction controlled by this project are excluded.
+// Internal library allocations, hashing and algorithm randomness remain included.
 [[nodiscard]] TimedResult<KeyPair> measure_key_generation(
     const SignatureAlgorithm& algorithm);
 [[nodiscard]] TimedResult<Bytes> measure_signature(
